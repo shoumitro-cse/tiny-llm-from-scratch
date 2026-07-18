@@ -1,0 +1,400 @@
+how optimize weight through MLP
+for step in range(1, pre_steps + 1):
+     Block -->  MLP
+
+------------------- Axis and D space------------------------------------------
+one token = 5 dim
+x = (x1, x2, x3, x4, x5) here one token = x, and x1..5 = 5 dim
+
+| Dimension | Coordinates Needed | Space    |
+| --------- | ------------------ | -------- |
+| 1D        | (x)                | line     |
+| 2D        | (x, y)             | plane    |
+| 3D        | (x, y, z)          | 3D space |
+| 4D        | (x, y, z, w)       | 4D space |
+| 5D        | (x, y, z, w, h)    | 5D space |
+| --------- | ------------------ | -------- |
+It’s just like:
+    1D → 1 axis (a line)
+    2D → 2 axes (a plane)
+    3D → 3 axes (normal space)
+    4D → 4 axes (same idea, just one more)
+    5D → 5 axes (same idea, just two more axis from 3d)
+
+1D (one axis):
+<----|----|----|---->
+    -2    0    2
+Point example: x = -2
+Needs 1 number → (x)
+
+2D (two axes):
+        y
+        ↑
+   2    |      • (1,2)
+        |
+--------+--------→ x
+       0
+Point example: (1, 2)
+Needs 2 numbers → (x, y)
+
+3D (three axes):
+        z
+        ↑
+        |
+        • (1,2,3)
+       /
+      /
+     y
+     →
+    x
+Point example: (1, 2, 3)
+Needs 3 numbers → (x, y, z)
+
+🔹 4D (four axes):
+Cannot draw fully, but same logic.
+Point example: (1, 2, 3, 4)
+Means:
+    1 on axis1
+    2 on axis2
+    3 on axis3
+    4 on axis4
+    Needs 4 numbers
+
+🔹 5D (four axes):
+  same as 4 but only one axis more
+  Point example: (1, 2, 3, 4, 5)
+  Needs 5 numbers
+
+Summary:
+    If a point needs N numbers, it lives in N-dimensional space.
+
+
+
+## 1D Linear Model Example
+
+We model the data using:
+
+ŷ = W x
+
+Loss function (Mean Squared Error):
+
+Loss = (1/4) Σ (y − ŷ)²
+
+True data:
+
+| x | y |
+| - | - |
+| 1 | 2 |
+| 2 | 4 |
+| 3 | 6 |
+| 4 | 8 |
+
+---
+
+## Example 1 — W = 200
+
+Predictions (ŷ = 200x):
+
+| x | y | ŷ  |
+| - | - | --- |
+| 1 | 2 | 200 |
+| 2 | 4 | 400 |
+| 3 | 6 | 600 |
+| 4 | 8 | 800 |
+
+Errors (y − ŷ):
+
+| x | error |
+| - | ----- |
+| 1 | -198  |
+| 2 | -396  |
+| 3 | -594  |
+| 4 | -792  |
+
+Squared errors:
+
+| error | squared |
+| ----- | ------- |
+| -198  | 39204   |
+| -396  | 156816  |
+| -594  | 352836  |
+| -792  | 627264  |
+
+Sum of squared errors = 1,176,120
+
+Loss = 1,176,120 / 4 = 294,030
+
+When W = 200, Loss = 294,030
+
+---
+
+## Example 2 — W = 2
+
+Predictions (ŷ = 2x):
+
+| x | y | ŷ |
+| - | - | -- |
+| 1 | 2 | 2  |
+| 2 | 4 | 4  |
+| 3 | 6 | 6  |
+| 4 | 8 | 8  |
+
+Errors:
+
+| x | error |
+| - | ----- |
+| 1 | 0     |
+| 2 | 0     |
+| 3 | 0     |
+| 4 | 0     |
+
+Squared errors:
+
+| error | squared |
+| ----- | ------- |
+| 0     | 0       |
+| 0     | 0       |
+| 0     | 0       |
+| 0     | 0       |
+
+Loss = 0
+
+When W = 2, Loss = 0
+
+---
+
+## Example 3 — W = 1
+
+Predictions (ŷ = 1x):
+
+| x | y | ŷ |
+| - | - | -- |
+| 1 | 2 | 1  |
+| 2 | 4 | 2  |
+| 3 | 6 | 3  |
+| 4 | 8 | 4  |
+
+Errors (y − ŷ):
+
+| x | error |
+| - | ----- |
+| 1 | 1     |
+| 2 | 2     |
+| 3 | 3     |
+| 4 | 4     |
+
+Squared errors:
+
+| error | squared |
+| ----- | ------- |
+| 1     | 1       |
+| 2     | 4       |
+| 3     | 9       |
+| 4     | 16      |
+
+Sum of squared errors = 30
+
+Loss = 30 / 4 = 7.5
+
+When W = 1, Loss = 7.5
+
+---
+
+Summary:
+
+| W   | Loss    |
+| --- | ------- |
+| 200 | 294,030 |
+| 1   | 7.5     |
+| 2   | 0       |
+
+
+To reduce the loss, we must adjust **W up or down** depending on where it currently is.
+
+From the examples:
+
+| W   | Loss    |
+| --- | ------- |
+| 200 | 294,030 |
+| 1   | 7.5     |
+| 2   | 0       |
+
+We can see:
+
+* When **W = 200**, the predictions are too large → loss is huge.
+* When **W = 1**, predictions are too small → loss is smaller but not zero.
+* When **W = 2**, predictions match perfectly → loss is minimum (0).
+
+So yes:
+
+We change W upward or downward to reduce loss.
+
+More precisely:
+
+* If predictions are **too large**, decrease W.
+* If predictions are **too small**, increase W.
+
+The goal is to move W toward the value that minimizes the loss.
+
+In this dataset, that value is:
+
+W = 2
+
+This is exactly the idea behind gradient descent:
+we keep adjusting W step by step in the direction that reduces the loss until we reach the minimum.
+
+
+## 2D Linear Model — How It Works
+
+In 2D, the model has **two inputs**:
+
+ŷ = W₁x₁ + W₂x₂
+
+Now we do not have one weight — we have **two weights**:
+W₁ and W₂.
+
+---
+
+## Loss Function (MSE)
+
+Loss = (1/N) Σ (y − ŷ)²
+
+The idea is exactly the same as in 1D:
+
+* If loss is large → weights are wrong
+* Adjust weights up or down to reduce loss
+
+---
+
+
+
+## What Changes in 2D?
+
+In 1D:
+* The loss curve is a simple parabola.
+* We move left or right (change one W).
+
+In 2D:
+* The loss becomes a surface (a bowl shape).
+* We move in two directions:
+  * Adjust W₁
+  * Adjust W₂
+So instead of moving left/right, we move on a surface toward the lowest point.
+---
+
+## How Do We Know Which Way to Move?
+We compute partial derivatives:
+∂Loss / ∂W₁
+∂Loss / ∂W₂
+
+These tell us:
+* If derivative is positive → decrease that weight
+* If derivative is negative → increase that weight
+
+Then we update:
+W₁ = W₁ − learning_rate × ∂Loss/∂W₁
+W₂ = W₂ − learning_rate × ∂Loss/∂W₂
+
+---
+
+## Intuition
+1D:
+We slide along a curve to find the minimum.
+2D:
+We slide down a bowl-shaped surface to find the minimum.
+Same law:
+Adjust weights up or down to reduce loss.
+The only difference:
+Now we adjust multiple weights at the same time.
+
+
+What Is Learning Rate?
+The learning rate is a small number that controls how big a step we take when updating the weights.
+Update rule:
+W₁ = W₁ − learning_rate × (∂Loss / ∂W₁)
+It answers this question:
+“How much should we move?”
+If learning rate is too large → steps are too big → we may overshoot the minimum.
+If learning rate is too small → steps are tiny → learning becomes very slow.
+If learning rate is well chosen → we smoothly move toward the minimum.
+
+Common values:
+0.1, 0.01, 0.001, etc.
+It is simply a step size controller.
+
+
+
+"""
+========================== Calculus===========================================
+Derivative, Tangent Line, and Partial Derivatives
+
+1. Derivative (single variable)
+
+df/dx represents the rate of change of a function f with respect to x.
+It tells how fast the function value changes when x changes.
+
+Geometrically, the derivative is the slope of the tangent line
+to the curve at a specific point.
+
+Example:
+f(x) = x^2
+df/dx = 2x
+
+
+2. Tangent Line
+
+The tangent line touches a curve at a point and has the same slope
+as the function at that point.
+
+Formula of the tangent line at x = a:
+
+y = f(a) + f'(a)(x - a)
+
+where:
+- f(a) is the value of the function
+- f'(a) is the derivative at that point
+
+
+3. Partial Derivatives (multiple variables)
+
+When a function has multiple variables, we measure change
+with respect to one variable while keeping the others fixed.
+
+Example function:
+f(x, y, z)
+
+Partial derivatives:
+
+df/dx → change of f when x changes
+df/dy → change of f when y changes
+df/dz → change of f when z changes
+
+
+4. Gradient
+
+The gradient collects all partial derivatives into a vector.
+
+grad f = (df/dx, df/dy, df/dz, df/dw)
+
+This vector points in the direction of the greatest increase of the function.
+
+4D gradient
+
+grad f = (partial f / partial x, partial f / partial y, partial f / partial z, partial f / partial w)
+grad f = (df/dx, df/dy, df/dz, df/dw)
+
+Meaning:
+The gradient of f is a 4D vector made from the partial derivatives of f
+with respect to x, y, z, and w.
+
+Each part shows how f changes when only one variable changes:
+
+- df/dx: change in f with respect to x
+- df/dy: change in f with respect to y
+- df/dz: change in f with respect to z
+- df/dw: change in f with respect to w
+
+So the gradient is a vector of slopes, one slope for each variable.
+========================== Calculus===========================================
+
+"""

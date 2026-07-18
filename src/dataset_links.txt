@@ -1,0 +1,95 @@
+https://huggingface.co/collections/Ottehack/coder-sft-data
+https://huggingface.co/datasets/open-r1/codeforces
+https://huggingface.co/datasets/KodCode/KodCode-V1-SFT-R1 --> leetcode
+https://huggingface.co/datasets/jtatman/python-code-dataset-500k
+https://huggingface.co/datasets/glaiveai/glaive-code-assistant
+https://huggingface.co/datasets/ise-uiuc/Magicoder-Evol-Instruct-110K
+
+
+
+"""
+nohup caffeinate -dims python -u sft.py > train.log 2>&1 &
+ps aux | grep "[s]ft.py"
+kill <PID>
+tail -n 50 -f train.log
+
+
+
+pkill -f "sft.py"
+"""
+
+
+#
+# if __name__ == "__main__":
+#     from datasets import load_dataset
+#     ds = load_dataset("Vezora/Tested-143k-Python-Alpaca", split="train")
+#     start_chunk = 0
+#     length = len(ds)
+#     chunk_size = 3000
+#     print("length: ", length)
+#     for start in range(start_chunk, length, chunk_size):
+#         end = min(start + chunk_size, length)
+#         chunk = ds.select(range(start, end))
+#         sft_text = ""
+#         for ex in chunk:
+#             instruction = (ex["instruction"] or "").strip()
+#             inp = (ex["input"] or "").strip()
+#             output = (ex["output"] or "").strip()
+#             # keep examples even if input is empty
+#             if not instruction or not output:
+#                 continue
+#             if inp:
+#                 prompt = (
+#                     f"### Instruction:\n{instruction}\n\n"
+#                     f"### Input:\n{inp}\n\n"
+#                     f"### Output:\n{output}\n"
+#                 )
+#             else:
+#                 prompt = (
+#                     f"### Instruction:\n{instruction}\n\n"
+#                     f"### Output:\n{output}\n"
+#                 )
+#             sft_text += prompt + "\n"
+#         print(f"[SFT] Training chunk {start}:{end} (chars={len(sft_text)})")
+#         train_func(sft_text)
+
+
+# if __name__ == "__main__":
+#     from data import build_tinygpt_sft_pairs_from_codealpaca
+#     pairs = build_tinygpt_sft_pairs_from_codealpaca(
+#         split="train",
+#         max_samples=None,
+#         dataset_name="HuggingFaceH4/CodeAlpaca_20K",
+#     )
+#
+#     print("Total pairs:", len(pairs))
+#     # print("SAMPLE PROMPT:\n", pairs[0][0])
+#     # print("SAMPLE ANSWER:\n", pairs[0][1])
+#
+#     sft_text = ""
+#     for p, a in pairs:
+#         sft_text += p + a + "\n"
+#
+#     train_func(sft_text)
+
+# if __name__ == "__main__":
+#
+#     # https://huggingface.co/collections/SkillFactory/sft-training-datasets
+#     datasets = [
+#         "SkillFactory/SFT_DATA-cd3args-main-Olmo-7B-Instruct-SFT-SkillFactory", # 500
+#         "SkillFactory/SFT_DATA-cd3args-baseline-R1-Annotated", # 500
+#         "SkillFactory/SFT_DATA-cd3args-main-Qwen2.5-1.5B-Instruct-SkillFactory",
+#         "SkillFactory/SFT_DATA-cd3args-main-Olmo-7B-Instruct-SFT-SkillFactory"
+#     ]
+#
+#     for dataset_name in datasets:
+#         pairs = build_tinygpt_sft_pairs_from_skillfactory(max_samples=None, dataset_name=dataset_name)
+#         print("Total pairs:", len(pairs))
+#         # print("\n--- SAMPLE PROMPT ---\n")
+#         # print(pairs[0][0])
+#         # print("\n--- SAMPLE ANSWER ---\n")
+#         # print(pairs[0][1])
+#         sft_text = ""
+#         for p, a in pairs:
+#             sft_text += p + a + "\n"
+#         train_func(sft_text)

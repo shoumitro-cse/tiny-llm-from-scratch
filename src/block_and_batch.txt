@@ -1,0 +1,853 @@
+Here is a **clean, structured documentation-style version** of your notes. I organized it so it can be used as **technical docs for LLM fine-tuning pipelines**.
+
+---
+
+# Dataset Sampling Strategies for LLM Training
+
+Modern LLM training pipelines create training samples from tokenized data streams in different ways. The most common approaches are:
+
+1. Sequence Packing
+2. Non-Overlapping Blocks (Block Chunking)
+3. Sliding Window
+
+Each method affects **dataset size, compute efficiency, and GPU utilization**.
+
+---
+
+# 1. Sequence Packing (Most Efficient)
+
+Sequence packing combines **multiple short training examples into one continuous token stream** before splitting into blocks.
+
+This allows the training pipeline to **fill the context window efficiently**, reducing padding and improving hardware utilization.
+
+### Why it is used
+
+Sequence packing is common in modern LLM training because it:
+
+* maximizes GPU utilization
+* minimizes padding tokens
+* keeps the context window fully used
+* improves training throughput
+
+### Example
+
+Suppose you have SFT examples:
+
+```
+Example 1 → 40 tokens
+Example 2 → 50 tokens
+Example 3 → 30 tokens
+```
+
+Instead of padding each example to the model context length, they are packed:
+
+```
+[Example1 tokens][EOS][Example2 tokens][EOS][Example3 tokens][EOS]
+```
+
+This produces one **packed token stream**.
+
+The stream is then split into **non-overlapping blocks**.
+
+---
+
+### Packing Implementation Example
+
+```python
+def tokenize_and_pack_sft_chunk(self, train_ds, start, end):
+    rows = train_ds.select(range(start, end))
+
+    texts = [
+        (
+            f"### Instruction:\n{row['instruction']}\n\n"
+            f"### Response:\n{row['response']}\n\n"
+            f"### End\n\n"
+        )
+        for row in rows
+    ]
+
+    enc = self.tokenizer(
+        texts,
+        add_special_tokens=False,
+        truncation=False,
+    )
+
+    eos_id = self.tokenizer.eos_token_id
+    all_ids = []
+
+    for ids in enc["input_ids"]:
+        all_ids.extend(ids)
+        if eos_id is not None:
+            all_ids.append(eos_id)
+
+    return torch.tensor(all_ids, dtype=torch.long)
+```
+
+---
+
+### Packed Dataset Example
+
+```python
+class PackedSFTDataset(Dataset):
+
+    def __init__(self, data_ids, block_size):
+        self.data_ids = data_ids
+        self.block_size = block_size
+
+    def __len__(self):
+        return (len(self.data_ids) - 1) // self.block_size
+
+    def __getitem__(self, idx):
+        start = idx * self.block_size
+
+        x = self.data_ids[start:start + self.block_size]
+        y = self.data_ids[start + 1:start + self.block_size + 1]
+
+        return x, y
+```
+
+---
+
+# 2. Non-Overlapping Blocks (Block Chunking)
+
+This is the **simplest and most stable dataset construction method**.
+
+The token stream is split into **fixed-size blocks**, and each block becomes one training sample.
+
+### Formula
+
+```
+num_samples = total_tokens // block_size
+```
+
+---
+
+### Example
+
+```
+total_tokens = 100
+block_size = 10
+```
+
+```
+num_samples = 100 // 10 = 10
+```
+
+Samples:
+
+```
+[0–9]
+[10–19]
+[20–29]
+...
+[90–99]
+```
+
+---
+
+### Next-Token Training
+
+Even with non-overlapping blocks, **labels are shifted by one token**.
+
+Example:
+
+```
+x = [t0, t1, t2, ..., t127]
+y = [t1, t2, t3, ..., t128]
+```
+
+---
+
+### Dataset Implementation
+
+```python
+class SFTDataset(Dataset):
+
+    def __init__(self, data_ids, block_size):
+        self.data_ids = data_ids
+        self.block_size = block_size
+
+    def __len__(self):
+        return (len(self.data_ids) - 1) // self.block_size
+
+    def __getitem__(self, idx):
+        start = idx * self.block_size
+        end = start + self.block_size
+
+        x = self.data_ids[start:end]
+        y = self.data_ids[start + 1:end + 1]
+
+        return x, y
+```
+
+---
+
+# 3. Sliding Window (Rarely Used Today)
+
+Sliding window creates samples by **shifting the context window one token at a time**.
+
+This generates **heavily overlapping samples**, which increases dataset size but wastes compute.
+
+### Formula
+
+```
+num_samples = total_tokens - block_size
+```
+
+---
+
+### Example
+
+```
+total_tokens = 100
+block_size = 10
+```
+
+```
+num_samples = 100 - 10 = 90
+```
+
+Samples:
+
+```
+[0..9]   -> predict token 10
+[1..10]  -> predict token 11
+[2..11]  -> predict token 12
+```
+
+---
+
+### Why It Is Rarely Used
+
+Sliding window causes:
+
+* heavy token duplication
+* increased compute cost
+* longer training times
+
+Most modern pipelines prefer **packed sequences + non-overlapping blocks**.
+
+---
+
+# Training Step Calculations
+
+Training steps depend on:
+
+* number of samples
+* batch size
+* epochs
+* drop_last setting
+
+---
+
+### General Formulas
+
+```
+num_samples = total_tokens // block_size
+steps_per_epoch = ceil(num_samples / batch_size)
+total_steps = steps_per_epoch * num_epochs
+```
+
+---
+
+### Example
+
+```
+total_tokens = 100
+block_size = 10
+batch_size = 3
+num_epochs = 3
+```
+
+```
+num_samples = 10
+steps_per_epoch = ceil(10 / 3) = 4
+total_steps = 4 * 3 = 12
+```
+
+---
+
+# drop_last Behavior
+
+When using a PyTorch DataLoader:
+
+```
+drop_last=False
+```
+
+keeps the last incomplete batch.
+
+```
+drop_last=True
+```
+
+drops it.
+
+Example:
+
+```
+num_samples = 89
+batch_size = 3
+```
+
+```
+drop_last=True  → 29 steps
+drop_last=False → 30 steps
+```
+
+---
+
+# Recommended Epoch Strategy
+
+Epoch count should depend on dataset size.
+
+### General Rule
+
+| Dataset Size   | Recommended Epochs |
+| -------------- | ------------------ |
+| Large dataset  | 1                  |
+| Medium dataset | 1–2                |
+| Small dataset  | 2–3                |
+
+---
+
+### Recommended Starting Point
+
+```
+num_epochs = 1
+total_steps = len(loader)
+```
+
+If training is still improving:
+
+```
+num_epochs = 2
+total_steps = len(loader) * 2
+```
+
+Avoid starting with **3 epochs for large datasets**, especially with sliding window datasets.
+
+---
+
+# Continuing Fine-Tuning With New Data
+
+When new training data arrives, do **not train only on the new samples**.
+
+Doing so can cause **catastrophic forgetting**, where the model loses previously learned patterns.
+
+---
+
+### Example Scenario
+
+Previously trained on:
+
+```
+500 samples
+```
+
+New data arrives:
+
+```
+50 samples
+```
+
+---
+
+### Recommended Dataset Mix
+
+Instead of training only on the new 50:
+
+```
+50 new samples
+100–200 randomly selected old samples
+```
+
+Example training set:
+
+```
+50 new
+150 old
+---------
+200 total
+```
+
+---
+
+### Training Workflow
+
+1. Train initial model
+
+```
+500 samples
+→ save model checkpoint
+```
+
+2. New data arrives
+
+```
+50 new samples
+```
+
+3. Create mixed dataset
+
+```
+50 new
+150 old
+```
+
+4. Continue training from checkpoint.
+
+---
+
+### Benefits
+
+This approach helps the model:
+
+* learn from **new data**
+* retain **previous knowledge**
+* avoid **overfitting small datasets**
+
+---
+
+# Practical Recommendation
+
+For modern LLM fine-tuning pipelines:
+
+**Best method**
+
+```
+Sequence Packing
++ Non-Overlapping Blocks
+```
+
+Avoid sliding window unless there is a specific research reason.
+
+---
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+========================================================================================================================
+**Sequence packing:** Combines multiple short samples into a single sequence so the context window is filled efficiently. This minimizes padding and maximizes GPU utilization. It is commonly used in modern LLM fine-tuning pipelines.
+
+**Block chunking:** Splits a long token stream into fixed-size, non-overlapping blocks. The method is simple, stable, and easy to implement. It is widely used for standard language model training.
+
+**Sliding window:** Creates samples by shifting the window one token at a time. This produces many overlapping sequences and duplicates most tokens. Because it is inefficient and increases compute cost, it is rarely used in modern LLM training.Shoumitro Roy  [12:55 PM]
+No, it **will not create a problem**. In fact, mixing some of the old 500 samples with the new 50 is usually **better**.
+
+
+
+1️⃣ Non-overlapping blocks (most common with block_size)
+Dataset is split into chunks of size block_size.
+
+Formula:
+num_samples = total_tokens // block_size
+
+Example:
+total_tokens = 100
+block_size = 10
+
+num_samples = 100 // 10 = 10
+So you get 10 samples.
+Each sample looks like:
+[0–9]
+[10–19]
+[20–29]
+...
+
+
+2️⃣ Sliding window (next-token prediction)
+# That gives you one full pass over all available samples without skipping the last partial batch.
+
+total_steps = len(loader)
+drop_last=False
+
+If you want multiple(3) full passes:
+ num_epochs = 3
+ total_steps = len(loader) * num_epochs
+
+Example with 100 tokens:
+Suppose:
+total_tokens = 100
+block_size = 10
+batch_size = 3
+num_epochs = 3
+
+Then:
+ - num_samples = 100 - 10 - 1  # 89
+
+If drop_last=True:
+ - steps_per_epoch = 89 // 3  # 29
+
+If drop_last=False:
+ - steps_per_epoch = ceil(89 / 3)  # 30
+
+So:
+ - 29 steps if dropping the last incomplete batch
+ - 30 steps if keeping it
+
+total_steps = steps_per_epoch(30) * num_epochs(3) = 90
+
+Real Example:
+drop_last = False
+num_samples = len(data_ids_sft) - block_size - 1
+
+if drop_last:
+    steps_per_epoch = num_samples // batch_size
+else:
+    import math
+    steps_per_epoch = math.ceil(num_samples / batch_size)
+
+total_steps = steps_per_epoch * num_epochs
+
+
+Good rule of thumb (num_epochs):
+Try:
+  - 1 epoch for large datasets
+  - 2 epochs if loss is still clearly improving
+  - 3 epochs only if validation / output quality still improves
+
+Best practical answer for your code
+Instead of choosing 3 blindly, do this:
+  num_epochs = 1
+  total_steps = len(loader) * num_epochs
+
+
+So in your example:
+  num_samples = 89
+  batch_size = 3
+  drop_last = False
+
+loader = DataLoader(
+    dataset,
+    batch_size=3,
+    drop_last=False
+)
+len(loader) == ceil(89 / 3) == 30
+Note:
+  - drop_last=False → len(loader) = 30
+  - drop_last=True → len(loader) = 29
+
+For 150k+ records and likely millions of tokens, I would not start with a fixed huge total_steps like 40000 blindly.
+
+The better choice is:
+  - decide num_epochs first
+  - then compute total_steps = len(loader) * num_epochs
+
+Best starting choice:
+For a dataset that large, a good starting point is:
+  num_epochs = 1
+
+If training still clearly improves and outputs get better, then try:
+  num_epochs = 2
+
+I would usually not start at 3 for a large SFT dataset, especially with your sliding-window setup, because samples overlap heavily.
+
+
+
+
+There are two common ways to create samples for LLM training.
+
+1️⃣ Non-overlapping blocks (most common with block_size)
+
+Dataset is split into chunks of size block_size.
+
+Formula:
+
+num_samples = total_tokens // block_size
+
+Example:
+
+total_tokens = 100
+block_size = 10
+
+num_samples = 100 // 10 = 10
+
+So you get 10 samples.
+
+Each sample looks like:
+
+[0–9]
+[10–19]
+[20–29]
+...
+
+2️⃣ Sliding window (next-token prediction)
+
+Here the window moves one token at a time.
+
+Formula:
+
+num_samples = total_tokens - block_size
+
+Example:
+
+total_tokens = 100
+block_size = 10
+
+num_samples = 100 - 10 = 90
+
+So you get 90 samples.
+
+Example windows:
+
+[0..9]  -> predict 10
+[1..10] -> predict 11
+[2..11] -> predict 12
+
+
+# That gives non-overlapping samples.
+start = idx * block_size
+x = data_ids[start:start + block_size]
+y = data_ids[start + 1:start + block_size + 1]
+
+Important correction
+For causal LM training, even with non-overlapping blocks, y is still shifted by 1 token inside each block.
+So one sample is still:
+x = [t0, t1, t2, ..., t127]
+y = [t1, t2, t3, ..., t128]
+
+The difference is only how the next sample start is chosen.
+sliding window: next sample starts at t1
+non-overlapping: next sample starts at t128
+
+for non-overlapping:
+Suppose:
+total_tokens = 100
+block_size = 10
+batch_size = 3
+num_epochs = 1
+
+what would be num_epochs and total_steps?
+num_samples = 100 // 10 = 10
+So dataset produces 10 samples.
+
+Example samples:
+sample1  [0..9]
+sample2  [10..19]
+sample3  [20..29]
+...
+sample10 [90..99]
+
+General formulas
+num_samples = total_tokens // block_size
+steps_per_epoch = ceil(num_samples / batch_size)
+total_steps = steps_per_epoch * num_epochs
+
+| setting                           | value |
+| --------------------------------- | ----- |
+| num_samples                       | 10    |
+| steps_per_epoch (drop_last=False) | 4     |
+| total_steps                       | 12    |
+
+class SFTDataset(Dataset):
+    """
+    Non-overlapping next-token dataset.
+
+    Each sample uses a block of length `block_size`.
+    The next sample starts `block_size` tokens later.
+    """
+
+    def __init__(self, data_ids, block_size):
+        self.data_ids = data_ids
+        self.block_size = block_size
+
+    def __len__(self):
+        # need block_size tokens for x, plus 1 extra token for y shift
+        return (len(self.data_ids) - 1) // self.block_size
+
+    def __getitem__(self, idx):
+        start = idx * self.block_size
+        end = start + self.block_size
+
+        x = self.data_ids[start:end]
+        y = self.data_ids[start + 1:end + 1]
+
+        return x, y(edited)
+
+
+Non-overlapping:
+what would be num_epochs and total_steps?
+For your setup, the best default is:
+
+num_epochs = 1
+total_steps = len(loader) * num_epochs
+Why
+
+You have:
+ - a large dataset
+ - many records
+ - many tokens
+ - CPU training
+ - causal LM next-token training
+So one full pass is the safest starting point.
+
+If you use non-overlapping blocks, 1 epoch is usually a good first choice because:
+  - every token chunk is already seen once
+  - training is much cheaper than sliding window
+  - you avoid overtraining too early
+
+Best practical recommendation
+Start with:
+num_epochs = 1
+total_steps = len(loader)
+
+If training is still clearly improving near the end:
+try
+num_epochs = 2
+total_steps = len(loader) * 2
+
+I would not start with:
+num_epochs = 3
+unless:
+dataset is small
+loss is still improving a lot after epoch 2
+sample outputs are still getting better
+
+
+Sequence packing is generally the most efficient method for modern large-scale LLM training:
+
+different between Sequence packing and non-overlapping?
+The difference is what happens before splitting into blocks.
+Both eventually use non-overlapping blocks, but sequence packing prepares the tokens differently.
+
+Use sequence packing by turning many SFT examples into one packed token stream, then slicing that stream into non-overlapping blocks.
+
+packed token stream:
+class PackedSFTDataset(Dataset):
+    """
+    Packed non-overlapping next-token dataset.
+
+    The token stream is already packed from many SFT examples.
+    Each sample starts at:
+        idx * block_size
+
+    So samples do not overlap with each other.
+    """
+
+    def __init__(self, data_ids, block_size):
+        self.data_ids = data_ids
+        self.block_size = block_size
+
+    def __len__(self): # sample length
+        return (len(self.data_ids) - 1) // self.block_size
+
+    def __getitem__(self, idx):
+        start = idx * self.block_size
+
+        x = self.data_ids[start:start + self.block_size]
+        y = self.data_ids[start + 1:start + self.block_size + 1]
+
+        return x, y
+
+def tokenize_and_pack_sft_chunk(self, train_ds, start, end):
+    rows = train_ds.select(range(start, end))
+
+    texts = [
+        (
+            f"### Instruction:\n{row['instruction']}\n\n"
+            f"### Response:\n{row['response']}\n\n"
+            f"### End\n\n"
+        )
+        for row in rows
+    ]
+
+    enc = self.tokenizer(
+        texts,
+        add_special_tokens=False,
+        truncation=False,
+    )
+
+    eos_id = self.tokenizer.eos_token_id
+    all_ids = []
+
+    for ids in enc["input_ids"]:
+        all_ids.extend(ids)
+        if eos_id is not None:
+            all_ids.append(eos_id)
+
+    return torch.tensor(all_ids, dtype=torch.long)
+
+data_ids_sft = self.tokenize_and_pack_sft_chunk(train_ds, start, end)
+dataset = PackedSFTDataset(data_ids_sft, model.block_size)
+
+-----------------------------
+num_epochs = 1
+steps_per_epoch = len(loader)
+total_steps = steps_per_epoch * num_epochs(edited)
+
+
+https://chatgpt.com/c/69b511ca-1ea0-8320-b377-6ab58c406c4cShoumitro Roy  [12:47 PM]
+
+### Why mixing old data is good
+
+If you train only on the new 50 samples, the model might start to **forget patterns from the previous 500**. This is called **catastrophic forgetting**. Including some old samples helps the model **retain previous knowledge** while learning the new data.
+
+### Example workflow
+
+1. Train on **500 datasets** → save `abc.pt`
+2. Later you have **50 new datasets**
+3. Create a new training set like:
+
+   * 50 new samples
+   * 50–200 samples randomly selected from the old 500
+4. Load `abc.pt` and continue training.
+
+### Result
+
+The model will:
+
+* learn from the **new data**
+* **retain knowledge** from the old data
+* avoid overfitting to the small 50 dataset
+
+✅ So mixing old and new data is actually a **recommended practice** when continuing training.[12:56 PM]Here's a good practical dataset example for continued LLM fine-tuning.
+
+Case
+
+You already trained on:
+
+500 old samples
+
+Now you got:
+
+50 new samples
+
+Best training dataset
+
+Do not train only on the 50 new samples.
+Instead, make a mixed dataset like this:
+
+50 new samples
+
+100 to 200 old samples randomly selected from the previous 500
+
+So total training data becomes something like:
+
+50 new
+
+150 old
+
+total = 200 samples
+
+That is usually much better than training on only 50.
